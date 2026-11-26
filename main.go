@@ -12,9 +12,34 @@ import (
 	"golang.org/x/term"
 )
 
+func printUsage() {
+	banner := `
+		 █████╗ ███████╗ ██████╗ ██╗███████╗
+		██╔══██╗██╔════╝██╔════╝ ██║██╔════╝
+		███████║█████╗  ██║  ███╗██║███████╗
+		██╔══██║██╔══╝  ██║   ██║██║╚════██║
+		██║  ██║███████╗╚██████╔╝██║███████║
+		╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝╚══════╝
+                                                                    												
+	`
+	fmt.Println(banner);
+    fmt.Println(`Aegis-CLI v2 — High-performance streaming file & directory encryption
+
+	Usage:
+	aegis <command> [flags]
+
+	Commands:
+	encrypt    Encrypt a file or directory
+	decrypt    Decrypt an .enc archive or file
+	help       Show this help message
+
+	Run "aegis <command> -h" for command-specific flags.`)
+}
+
 func main(){
 	
 	if len(os.Args) < 2{
+		printUsage()
 		os.Exit(0)
 	}
 
@@ -218,6 +243,11 @@ func main(){
 				os.Exit(1)
 			}
 		}
-
+	case "-h", "--help", "help":
+		printUsage()
+		os.Exit(0)
+	default:
+		fmt.Printf("Unknown command: %s", os.Args[1])
+		os.Exit(1)
 	}
 }
