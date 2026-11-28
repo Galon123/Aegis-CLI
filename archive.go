@@ -86,11 +86,11 @@ func ZipDirectory(srcDir string) ([]byte, error){
 		return nil, err
 	}
 
-	if err = enc.Close(); err != nil{
+	if err = tarWriter.Close(); err != nil{
 		return nil, err
 	}
 
-	if err = tarWriter.Close(); err != nil{
+	if err = enc.Close(); err != nil{
 		return nil, err
 	}
 

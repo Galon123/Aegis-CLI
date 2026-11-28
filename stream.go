@@ -2,53 +2,159 @@ package main
 
 import (
 	"crypto/cipher"
-	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"sync"
+	"time"
 )
 
-const ChunkSize = 64 * 1024
+type encJob struct{
+	index int
+	data []byte
+}
+
+type encResult struct{
+	index int
+	sealedData []byte
+	err error
+}
+
+const ChunkSize = 4 * 1024 * 1024
+
+func createChunkNonce(nonceSize int, idx uint64) ([]byte, error){
+
+	if(nonceSize < 8){
+		return nil, errors.New("Nonce size too small")
+	}
+	nonce := make([]byte, nonceSize)
+	binary.BigEndian.PutUint64(nonce[:], idx)
+	return nonce, nil
+}
+
+func encryptChunk(aead cipher.AEAD, idx int, data []byte) ([]byte, error){
+	nonce, err := createChunkNonce(aead.NonceSize(), uint64(idx))
+	if err != nil{
+		return nil, err
+	}
+
+	ciphertext := aead.Seal(nil, nonce, data, nil)
+	out := make([]byte, len(nonce) + len(ciphertext))
+	copy(out, nonce)
+	copy(out[len(nonce):], ciphertext)
+	return out, nil
+}
+
+func writeFramedChunk(dst io.Writer, payload []byte) error{
+	var lenBuf [4]byte 
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(payload)))
+
+	if _, err := dst.Write(lenBuf[:]); err != nil{
+		return err
+	}
+	_, err := dst.Write(payload)
+	return err
+}
+
 
 func EncryptStream(src io.Reader, dst io.Writer, gcm cipher.AEAD) error{
+	start := time.Now()
+	workers := runtime.NumCPU()
+	if workers < 1{
+		workers = 1
+	}
 
-	buf := make([]byte, ChunkSize)
+	jobs := make(chan encJob, workers*2)
+	results := make(chan encResult, workers*2)
+	readErrChan := make(chan error, 1)
 
-	for{
-		n, err := src.Read(buf)
+	go func(){
 		
-		if n > 0{
-			chunkData := buf[:n]
+		defer close(jobs)
+		index := 0
 
-			nonce := make([]byte, gcm.NonceSize())
-			if _, err := io.ReadFull(rand.Reader, nonce); err != nil{
-				return err
+		for {
+			buf := make([]byte, ChunkSize)
+			_, err := io.ReadFull(src, buf)
+
+			if err == io.EOF{
+				break
 			}
 
-			ciphertext := gcm.Seal(nil, nonce, chunkData, nil)
-
-			chunkLen := uint32(len(nonce) + len(ciphertext))
-			if err := binary.Write(dst, binary.BigEndian, chunkLen); err != nil{
-				return err
+			if err != nil && err != io.ErrUnexpectedEOF{
+				readErrChan <- err
+				return
 			}
 
-			if _, err := dst.Write(nonce); err != nil{
-				return err
+			jobs <- encJob{
+				index: index,
+				data: buf,
 			}
-			
-			if _, err := dst.Write(ciphertext); err != nil{
-				return err
+			index++
+
+			if err == io.ErrUnexpectedEOF{
+				break
 			}
 		}
+		
+		readErrChan <- nil
 
-		if err == io.EOF{
-			break
+	}()
+
+	var wg sync.WaitGroup 
+
+	for range workers{
+		wg.Add(1)
+
+		go func(){
+			defer wg.Done()
+
+			for job := range jobs{
+				encryptData, err := encryptChunk(gcm, job.index, job.data)
+				results <- encResult{
+					index: job.index,
+					sealedData: encryptData,
+					err: err,
+				}
+			}
+		}()
+	}
+
+	//Concurrent function to close the results channel when wait group is done
+	go func(){
+		wg.Wait()
+		close(results)
+	}()
+
+	pending := make(map[int][]byte)
+	nextIndex := 0
+
+	for res := range results{
+		if res.err != nil{
+			return res.err
 		}
 
-		if err != nil{
-			return err
+		pending[res.index] = res.sealedData
+
+		for{
+			block, ok := pending[nextIndex]
+			if !ok {
+				break
+			}
+			delete(pending, nextIndex)
+			if err := writeFramedChunk(dst, block); err != nil{
+				return err
+			}
+			nextIndex++
 		}
 	}
+
+	if readerr := <- readErrChan; readerr != nil{
+		return readerr
+	}
+	fmt.Println(time.Since(start))
 	return nil
 }
 
@@ -90,5 +196,4 @@ func DecryptStream(src io.Reader, dst io.Writer, gcm cipher.AEAD) error{
 			return err
 		}
 	}
-	return nil
 }
