@@ -1,0 +1,65 @@
+name: Release
+
+on:
+    push:
+        tags:
+            - v.*
+
+permissions:
+    contents: write
+
+
+jobs:
+    build-and-release:
+        runs-on: ubuntu-latest
+        strategy:
+            matrix:
+                include:
+                    - goos: linux
+                      goarch: amd64
+                      archive: tar.gz
+                    - goos: linux
+                      goarch: arm64
+                      archive: tar.gz
+                    - goos: darwin
+                      goarch: amd64
+                      archive: tar.gz
+                    - goos: darwin
+                      goarch: arm64
+                      archive: tar.gz
+                    - goos: windows
+                      goarch: amd64
+                      archive: zip
+        steps:
+            - uses: actions/checkout@v6
+            - uses: actions/setup-go@v7
+              with:
+                go-version-file: go.mod
+                cache: true
+            - name: Build and package Archive
+              env:
+                GOOS: ${{ matrix.goos }}
+                GOARCH: ${{ matrix.goarch }}
+                ARCHIVE: ${{ matrix.archive }}
+                TAG: ${{ github.ref_name }}
+              run: |
+                mkdir -p dist
+                bin="aegis"
+                if [ "$GOOS" = "windows" ]; then
+                    bin="aegis.exe"
+                fi
+
+                CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags="-s -w" -o "dist/${bin}" .
+
+                asset="aegis_${TAG}_${GOOS}_${GOARCH}.${ARCHIVE}"
+                if [ "$ARCHIVE" = "zip" ]; then
+                    (cd dist && zip -q "../dist/${asset}" "${bin}")
+                else
+                    tar -czf "dist/${asset}" -C dist "${bin}"
+                fi
+                rm -f "dist/${bin}"
+            - name: Publish Release asset
+              uses: softprops/action-gh-release@v3
+              with:
+                files: dist/*
+                generate-release-notes: true
