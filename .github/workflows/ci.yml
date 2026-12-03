@@ -1,0 +1,44 @@
+name: CI
+
+on:
+    push:
+        branches: [ main ]
+    pull_request:
+        branches: [ main ]
+    
+jobs:
+    tests:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setups-go@v5
+              with:
+                go_version_file: go.mod
+                cache: true
+            - name: Run Vet
+              run: go vet ./...
+            - name: Run tests with race detector
+              run: go test -race -v ./...
+    build:
+        runs-on: ubuntu-latest
+        strategy:
+            matrix:
+                goos: [ linux, darwin, windows ]
+                goarch: [ amd64, arm64 ]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setups-go@v5
+              with:
+                go_version_file: go.mod
+                cache: true
+            - name: Build Binary
+              env:
+                GOOS: ${{ matrix.goos }}
+                GOARCH: ${{ matrix.goarch }}
+                CGO_ENABLED: 0
+              run: |
+                ext=""
+                if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
+                go build -trimpath -ldflags="-s -w" -o "aegis-${GOOS}-${GOARCH}${ext}" .
+
+            
