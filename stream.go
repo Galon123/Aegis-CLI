@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/cipher"
 	"encoding/binary"
 	"errors"
@@ -60,25 +59,15 @@ func encryptChunk(aead cipher.AEAD, idx int, data []byte) ([]byte, error) {
 }
 
 func decryptChunk(aead cipher.AEAD, sealedData []byte) ([]byte, error) {
-
-	sealedReader := bytes.NewReader(sealedData)
-	nonce := make([]byte, aead.NonceSize())
-
-	if _, err := io.ReadFull(sealedReader, nonce); err != nil {
-		return nil, err
+	nonceSize := aead.NonceSize()
+	if len(sealedData) < nonceSize {
+		return nil, errors.New("sealed chunk shorter than nonce")
 	}
 
-	cipherLen := len(sealedData) - len(nonce)
-	ciphertext := make([]byte, cipherLen)
-	if _, err := io.ReadFull(sealedReader, ciphertext); err != nil {
-		return nil, err
-	}
+	nonce := sealedData[:nonceSize]
+	ciphertext := sealedData[nonceSize:]
 
-	plaintext, err := aead.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return nil, err
-	}
-	return plaintext, err
+	return aead.Open(nil, nonce, ciphertext, nil)
 }
 
 func writeOriginalChunk(dst io.Writer, payload []byte) error {
